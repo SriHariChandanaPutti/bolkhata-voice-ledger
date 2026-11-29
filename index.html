@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BolKhata — Voice-First Kirana Ledger</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f4f6f8; color: #111827; margin: 0; padding: 16px; }
+    .container { max-width: 760px; margin: 0 auto; }
+    .header { background: #0f766e; color: white; padding: 18px; border-radius: 14px; display: flex; justify-content: space-between; align-items: center; }
+    .badge { background: rgba(255,255,255,0.2); padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+    .card { background: white; border-radius: 14px; padding: 16px; margin-top: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .mic-area { text-align: center; padding: 20px; border: 2px dashed #0f766e; background: #f0fdfa; }
+    .mic-btn { background: #0f766e; color: white; border: none; padding: 16px 28px; font-size: 18px; font-weight: 700; border-radius: 999px; cursor: pointer; }
+    .mic-btn.listening { background: #dc2626; }
+    .samples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+    .sample-chip { background: #e2e8f0; border: none; padding: 6px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 4px; border-bottom: 1px solid #e5e7eb; }
+    .low { color: #dc2626; font-weight: 700; }
+    .reply-box { margin-top: 12px; padding: 12px; border-radius: 10px; background: #ecfdf5; border-left: 4px solid #059669; font-weight: 600; }
+    .clarify { background: #fffbeb; border-left-color: #d97706; }
+    .undo-btn { background: #ef4444; color: white; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; margin-left: 10px; }
+    .manual-row { display: flex; gap: 8px; margin-top: 12px; }
+    .manual-row input { flex: 1; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; }
+    .manual-row button { background: #1e293b; color: white; border: none; padding: 10px 16px; border-radius: 8px; cursor: pointer; }
+    @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h2 style="margin:0;">BolKhata Voice Ledger</h2>
+        <small>Speak in English or Hinglish to log Udhaar & Inventory</small>
+      </div>
+      <span class="badge" id="keyStatus">Offline Voice Mode Ready</span>
+    </div>
+
+    <div class="card mic-area">
+      <button id="micBtn" class="mic-btn" onclick="toggleMic()">Tap & Speak Command</button>
+      <div id="liveText" style="margin-top:8px; color:#475569; font-style:italic;">Ready for voice input...</div>
+      <div id="replyBox" class="reply-box" style="display:none;"></div>
+
+      <div class="manual-row">
+        <input id="textCmd" placeholder="Or type/test Hinglish: Ramesh took 2 kg cheeni and paid 50 rupees" />
+        <button onclick="sendCommand(document.getElementById('textCmd').value)">Run</button>
+      </div>
+
+      <div class="samples">
+        <button class="sample-chip" onclick="sendCommand('Ramesh took 2 kg sugar and 1 litre oil on udhaar and paid 100 rupees')">"Ramesh 2kg sugar + 1L oil, paid 100"</button>
+        <button class="sample-chip" onclick="sendCommand('How much does Ramesh owe?')">"How much does Ramesh owe?"</button>
+        <button class="sample-chip" onclick="sendCommand('What items are low in stock?')">"What stock is low?"</button>
+        <button class="sample-chip" onclick="sendCommand('Suresh took 3 kg atta')">"Suresh took 3 kg atta"</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3 style="margin-top:0;">Customer Udhaar Khata</h3>
+        <table>
+          <thead><tr><th>Customer</th><th>Due (Rs.)</th><th>Action</th></tr></thead>
+          <tbody id="custTable"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">Live Store Stock</h3>
+        <table>
+          <thead><tr><th>Item</th><th>Price</th><th>Stock</th></tr></thead>
+          <tbody id="invTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Recent Voice Transactions <button class="undo-btn" onclick="undoLast()">Undo Last</button></h3>
+      <ul id="logList" style="padding-left:18px; margin:0;"></ul>
+    </div>
+  </div>
+
+  <script>
+    function speak(text) {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'en-IN';
+        window.speechSynthesis.speak(utter);
+      }
+    }
+
+    function render(data) {
+      document.getElementById('keyStatus').textContent = data.hasOptionalAiKey ? 'AI Key Active' : 'Local Voice Engine (No Key Needed)';
+      document.getElementById('custTable').innerHTML = data.customers.map(c =>
+        '<tr><td>' + c.name + '</td><td><strong>Rs.' + c.udhaar + '</strong></td><td><a href="https://wa.me' + c.phone + '?text=Namaste%20' + encodeURIComponent(c.name) + ',%20your%20pending%20kirana%20udhaar%20is%20Rs.' + c.udhaar + '" target="_blank">WhatsApp</a></td></tr>'
+      ).join('');
+      document.getElementById('invTable').innerHTML = data.inventory.map(i =>
+        '<tr><td>' + i.name + '</td><td>Rs.' + i.price + '/' + i.unit + '</td><td class="' + (i.stock <= 5 ? 'low' : '') + '">' + i.stock + ' ' + i.unit + '</td></tr>'
+      ).join('');
+      document.getElementById('logList').innerHTML = data.logs.map(l =>
+        '<li style="margin-bottom:6px;"><strong>[' + l.time + ']</strong> "' + l.text + '" -> <em>' + l.summary + '</em></li>'
+      ).join('');
+    }
+
+    async function loadState() {
+      const res = await fetch('/api/state');
+      render(await res.json());
+    }
+
+    async function sendCommand(transcript) {
+      if (!transcript) return;
+      document.getElementById('liveText').textContent = 'Heard: "' + transcript + '"';
+      const res = await fetch('/api/voice-command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transcript })
+      });
+      const data = await res.json();
+      const box = document.getElementById('replyBox');
+      box.style.display = 'block';
+      box.className = data.status === 'clarify' ? 'reply-box clarify' : 'reply-box';
+      box.textContent = data.reply;
+      speak(data.reply);
+      render(data);
+    }
+
+    async function undoLast() {
+      const res = await fetch('/api/undo', { method: 'POST' });
+      const data = await res.json();
+      if (data.reply) speak(data.reply);
+      render(data);
+    }
+
+    function toggleMic() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        alert('Browser speech recognition not supported here—use the test input box or sample chips below.');
+        return;
+      }
+      const rec = new SpeechRecognition();
+      rec.lang = 'en-IN';
+      const btn = document.getElementById('micBtn');
+      btn.classList.add('listening');
+      btn.textContent = 'Listening... Speak Now';
+      rec.onresult = (e) => {
+        const transcript = e.results.item(0).item(0).transcript;
+        sendCommand(transcript);
+      };
+      rec.onend = () => { btn.classList.remove('listening'); btn.textContent = 'Tap & Speak Command'; };
+      rec.start();
+    }
+
+    loadState();
+  </script>
+</body>
+</html>
